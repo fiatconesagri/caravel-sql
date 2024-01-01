@@ -1,0 +1,55 @@
+{
+  "name": "@brekkylab/virtx",
+  "version": "0.2.1",
+  "description": "microVM sandbox for AI agents: run commands in an isolated Linux VM from Node.js, with no Docker or daemon to set up.",
+  "license": "Apache-2.0",
+  "keywords": [
+    "vm",
+    "microvm",
+    "sandbox",
+    "agent",
+    "ai-agents",
+    "code-execution",
+    "llm"
+  ],
+  "homepage": "https://virtx.sh",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/brekkylab/virtx.git",
+    "directory": "virtx-node"
+  },
+  "bugs": {
+    "url": "https://github.com/brekkylab/virtx/issues"
+  },
+  "publishConfig": {
+    "registry": "https://registry.npmjs.org/",
+    "access": "public"
+  },
+  "main": "index.js",
+  "types": "index.d.ts",
+  "bin": {
+    "virtx": "cli.js"
+  },
+  "files": [
+    "index.js",
+    "index.d.ts",
+    "cli.js"
+  ],
+  "engines": {
+    "node": ">= 22"
+  },
+  "scripts": {
+    "build": "node build.js",
+    "prepare": "npm run build",
+    "pretest": "npm run build",
+    "test": "cargo xtask fixture -- node --test --test-concurrency=1 '__test__/**/*.spec.mjs'"
+  },
+  "dependencies": {
+    "koffi": "^3.3.3"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.6.7",
+    "@types/node": "24.19.2",
+    "typescript": "7.0.2"
+  }
+}

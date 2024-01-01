@@ -1,0 +1,12 @@
+{
+  // What `cargo xtask check` type-checks: the declarations TypeScript users import and the
+  // regression cases that exercise those declarations.
+  "compilerOptions": {
+    "strict": true,
+    "noEmit": true,
+    "target": "es2022",
+    "module": "nodenext",
+    "types": ["node"]
+  },
+  "include": ["index.d.ts", "__test__/*.types.ts"]
+}

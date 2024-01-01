@@ -1,0 +1,280 @@
+//! Why a client's request failed, whichever endpoint it went to, and where.
+
+#[cfg(feature = "client")]
+use std::fmt;
+
+use serde::{Deserialize, Serialize};
+
+/// Where a call failed, which every error names whatever else it carries.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Source {
+    /// The server answered the request with an error: its HTTP status says which.
+    Server,
+    /// The job the request started failed, or was removed before it ended.
+    Job,
+    /// The request or its answer did not get through: the connection failed or the session
+    /// ended.
+    Transport,
+    /// This side failed: an argument, a file on this machine, or an answer it could not read.
+    Client,
+}
+
+/// Why a call failed. Each variant is one [`Source`]: what made the error says where it
+/// failed by the variant it picks.
+#[cfg(feature = "client")]
+#[derive(Clone, Debug)]
+pub enum Error {
+    /// The request did not reach the server, or its response did not come back: the
+    /// connection failed or the session ended.
+    Transport(String),
+    /// The server refused the request with an HTTP status: the status, and why, for a person,
+    /// as `code: message` where the server answered its error as the protocol's Resources do,
+    /// and as the codes and messages of its `errors` where its registry refused; and the
+    /// members its error had beside those. A `401` or a `403` from any endpoint says the headers
+    /// are not what it wants: a client may set new ones and send the request again.
+    Status(u16, String, Members),
+    /// An HTTP response that is not the protocol's error: its status, what it was rather than
+    /// its body for a person, and its raw body if it had one.
+    Refusal {
+        status: u16,
+        description: String,
+        body: Option<String>,
+    },
+    /// A job ended without doing what it was started for: why, for a person, as the job's
+    /// `error` says.
+    Job(String),
+    /// This side failed: an argument that is not what the call takes, a file on this machine
+    /// that could not be read or written, or an answer it could not read.
+    Client(String),
+}
+
+/// What a refusal answered as the protocol's Resources do says beside its `code` and
+/// `message`, of the members this client knows.
+#[cfg(feature = "client")]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Members {
+    /// How many bytes of a write to a job's stdin went in before its process closed it: the
+    /// `409`, `ended`, of a write cut part-way.
+    pub written: Option<u64>,
+}
+
+#[cfg(feature = "client")]
+impl fmt::Display for Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Error::Transport(reason) | Error::Job(reason) | Error::Client(reason) => {
+                f.write_str(reason)
+            }
+            Error::Status(status, body, _) => {
+                let reason = http::StatusCode::from_u16(*status)
+                    .ok()
+                    .and_then(|status| status.canonical_reason())
+                    .unwrap_or("");
+                write!(f, "the server answered {status} {reason}")?;
+                if !body.is_empty() {
+                    write!(f, ": {body}")?;
+                }
+                Ok(())
+            }
+            Error::Refusal {
+                status,
+                description,
+                ..
+            } => {
+                let reason = http::StatusCode::from_u16(*status)
+                    .ok()
+                    .and_then(|status| status.canonical_reason())
+                    .unwrap_or("");
+                write!(f, "the server answered {status} {reason}")?;
+                if !description.is_empty() {
+                    write!(f, "; {description}")?;
+                }
+                Ok(())
+            }
+        }
+    }
+}
+
+#[cfg(feature = "client")]
+impl std::error::Error for Error {}
+
+#[cfg(feature = "client")]
+impl Error {
+    /// Where it failed.
+    pub fn source_kind(&self) -> Source {
+        match self {
+            Error::Status(..) | Error::Refusal { .. } => Source::Server,
+            Error::Job(_) => Source::Job,
+            Error::Transport(_) => Source::Transport,
+            Error::Client(_) => Source::Client,
+        }
+    }
+
+    /// The HTTP status the server refused the request with, if it did.
+    pub fn status(&self) -> Option<u16> {
+        match self {
+            Error::Status(status, _, _) | Error::Refusal { status, .. } => Some(*status),
+            _ => None,
+        }
+    }
+
+    /// How many bytes of a write to a job's stdin went in, where its process closed it under
+    /// the write part-way: the `written` of that `409`, `ended`.
+    pub fn written(&self) -> Option<u64> {
+        match self {
+            Error::Status(_, _, members) => members.written,
+            _ => None,
+        }
+    }
+
+    /// The code of a refusal the server answered as the protocol's Resources do
+    /// (`{"error": {"code", "message"}}`): `not_found`, `in_use`, `quota` and the like. What a
+    /// client branches on, rather than the message.
+    pub fn code(&self) -> Option<&str> {
+        let Error::Status(_, said, _) = self else {
+            return None;
+        };
+        let (code, _) = said.split_once(": ")?;
+        let protocol = !code.is_empty()
+            && code
+                .chars()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_');
+        protocol.then_some(code)
+    }
+}
+
+/// The wire's error, as this crate's: the members of a refusal this client knows kept.
+#[cfg(feature = "client")]
+impl From<http_over_x::Error> for Error {
+    fn from(error: http_over_x::Error) -> Self {
+        match error {
+            http_over_x::Error::Transport(reason) => Error::Transport(reason),
+            http_over_x::Error::Client(reason) => Error::Client(reason),
+            http_over_x::Error::Status(status, said, members) => {
+                let written = members.get("written").and_then(serde_json::Value::as_u64);
+                Error::Status(status, said, Members { written })
+            }
+            http_over_x::Error::Refusal {
+                status,
+                description,
+                body,
+            } => Error::Refusal {
+                status,
+                description,
+                body,
+            },
+        }
+    }
+}
+
+#[cfg(all(test, feature = "client"))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_refusal_reads_as_its_status_and_why() {
+        let refused = Error::Status(409, "in_use: held".into(), Members::default());
+        assert_eq!(
+            refused.to_string(),
+            "the server answered 409 Conflict: in_use: held"
+        );
+        assert_eq!(
+            Error::Status(404, String::new(), Members::default()).to_string(),
+            "the server answered 404 Not Found"
+        );
+        // A status HTTP gives no reason has none.
+        assert_eq!(
+            Error::Status(599, "odd".into(), Members::default()).to_string(),
+            "the server answered 599 : odd"
+        );
+        assert_eq!(Error::Transport("gone".into()).to_string(), "gone");
+    }
+
+    #[test]
+    fn a_refusal_gives_its_status() {
+        assert_eq!(
+            Error::Status(404, "not found".into(), Members::default()).status(),
+            Some(404)
+        );
+        assert_eq!(
+            Error::Refusal {
+                status: 503,
+                description: "not the server's answer".into(),
+                body: None,
+            }
+            .status(),
+            Some(503)
+        );
+        assert_eq!(Error::Transport("connection reset".into()).status(), None);
+        assert_eq!(Error::Client("bad json".into()).status(), None);
+    }
+
+    #[test]
+    fn a_refusal_in_the_protocol_s_shape_gives_its_code() {
+        assert_eq!(
+            Error::Status(
+                409,
+                "in_use: volume `dev` is mounted".into(),
+                Members::default()
+            )
+            .code(),
+            Some("in_use")
+        );
+        assert_eq!(
+            Error::Status(404, "not_found: no sandbox s1".into(), Members::default()).code(),
+            Some("not_found")
+        );
+        // A refusal not in the protocol's shape, or none: no code.
+        assert_eq!(
+            Error::Status(500, "Internal Server Error".into(), Members::default()).code(),
+            None
+        );
+        assert_eq!(
+            Error::Status(
+                503,
+                "no room for it yet: try again".into(),
+                Members::default()
+            )
+            .code(),
+            None
+        );
+        assert_eq!(
+            Error::Status(
+                404,
+                "MANIFEST_UNKNOWN: no such tag".into(),
+                Members::default()
+            )
+            .code(),
+            None
+        );
+        assert_eq!(
+            Error::Status(404, String::new(), Members::default()).code(),
+            None
+        );
+        assert_eq!(
+            Error::Status(404, "/work/a.txt".into(), Members::default()).code(),
+            None
+        );
+        assert_eq!(Error::Transport("refused: x".into()).code(), None);
+    }
+
+    #[test]
+    fn an_error_names_where_it_failed() {
+        let cases = [
+            (
+                Error::Status(409, "in_use: held".into(), Members::default()),
+                Source::Server,
+            ),
+            (Error::Job("step 1 exited 3".into()), Source::Job),
+            (
+                Error::Transport("connection reset".into()),
+                Source::Transport,
+            ),
+            (Error::Client("not UTF-8".into()), Source::Client),
+        ];
+        for (error, source) in cases {
+            assert_eq!(error.source_kind(), source, "{error:?}");
+        }
+    }
+}

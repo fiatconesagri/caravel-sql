@@ -1,0 +1,118 @@
+[package]
+name = "virtx-uvm"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[features]
+# Built-in virtio-gpu with venus (Vulkan). Requires virglrenderer with venus support --
+# `cargo xtask build server-stdio` or `server-tcp` builds it first.
+gpu = ["krun/gpu", "dep:krun_display"]
+
+[dependencies]
+oci-spec = { version = "0.10", default-features = false, features = ["image", "distribution"] }
+serde = { workspace = true }
+serde_json = { version = "1", features = ["preserve_order"] }
+# `filesystem`: layers' archives in their two compressions, the ext4 a session writes, and
+# the erofs an image is read through.
+thiserror = "2"
+sha2 = "0.10"
+tar = "0.4"
+flate2 = "1"
+ruzstd = "0.9"
+# A mount's source, as the protocol spells it, and a sandbox's args, jobs and their logs.
+virtx-core = { workspace = true, features = ["server"] }
+# A layer's conversion is CPU that is moved off the runtime's threads, a served volume's
+# stores are waited on from libkrun's threads, and a VM is a process of its own.
+tokio = { workspace = true, features = ["fs", "io-util", "net", "process", "rt", "rt-multi-thread", "time", "sync"] }
+# The registry this host serves, as HTTP requests and responses: a layer streamed from its
+# file, and a request's body read as it arrives; and a storage backend's answers, which it
+# awaits.
+http = "1"
+http-body = "1"
+http-body-util = "0.1"
+bytes = "1"
+futures-util = { version = "0.3", default-features = false, features = ["alloc"] }
+tokio-util = { version = "0.7", features = ["io"] }
+form_urlencoded = "1"
+# The files endpoints, each request answered as an axum response for whichever server mounts
+# them; and the ports endpoints, a WebSocket each, over HTTP/2 or HTTP/1.1.
+axum = { version = "0.8", default-features = false, features = ["http1", "http2", "ws"] }
+# The files endpoints' WebDAV, over a filesystem of this crate's.
+http-over-x = { workspace = true, features = ["server", "webdav"] }
+# Notion's page ids.
+uuid = { version = "1", features = ["v4", "serde"] }
+# A volume's files, resolved under its root however a guest rearranges the tree under them.
+cap-std = "3"
+# The remote stores a volume mounts: HTTP for their APIs, `chrono` for their RFC 3339
+# timestamps, and `unicode-normalization` because macOS looks a name up decomposed whatever a
+# listing returned. Their failures inside are `anyhow`'s. The same reqwest oci-client uses.
+reqwest = { version = "0.13", default-features = false, features = ["json", "query", "form"] }
+chrono = "0.4"
+unicode-normalization = "0.1"
+anyhow = { workspace = true }
+# The errno values a served volume answers the guest in.
+libc = { workspace = true }
+# libkrun's log, which a machine's process passes on to the host -- the guest's console among it.
+log = "0.4"
+# The storage an embedder's disk is read and written through ([`disks::imago`]): the version
+# libkrun links, re-exported so that an embedder names it from here.
+imago = { version = "0.2.6", default-features = false, features = ["sync"] }
+# The machine: libkrun linked in, its block devices on, and the init it lays over the
+# guest's root. Taken by path from the submodule `3rdparty/libkrun`, which is upstream's commit
+# with `3rdparty/_patches/libkrun` applied in its tree by `cargo xtask init`; what each patch is
+# for is in the patch.
+krun = { path = "../3rdparty/libkrun/src/libkrun", package = "libkrun", features = ["blk", "net"] }
+# The guest's network: the TCP/IP stack its virtio-net device's frames reach, one thread's
+# poller over the frames and every host socket the guest's connections are carried on, the
+# host sockets connected without blocking, and the connections by slot.
+smoltcp = { version = "0.14", default-features = false, features = ["std", "log", "medium-ethernet", "proto-ipv4", "proto-ipv6", "socket-tcp", "socket-tcp-pause-synack", "iface-max-addr-count-3"] }
+polling = "3"
+socket2 = "0.6"
+slab = "0.4"
+krun_init = { path = "../3rdparty/libkrun/init/init-blob", package = "krun-init-blob", features = ["krun"] }
+# A display backend, which libkrun's virtio-gpu device has to be handed.
+krun_display = { path = "../3rdparty/libkrun/src/display", package = "krun-display", optional = true }
+
+# The registry side of the OCI distribution spec: token auth, manifest negotiation and blob
+# downloads. Its TLS is the OS's own where there is one, and rustls on Linux, where a dynamic
+# OpenSSL's soname is the distribution's.
+[target.'cfg(not(target_os = "linux"))'.dependencies]
+oci-client = { version = "0.18", default-features = false, features = ["native-tls"] }
+reqwest = { version = "0.13", default-features = false, features = ["native-tls"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+oci-client = { version = "0.18", default-features = false, features = ["rustls-tls"] }
+reqwest = { version = "0.13", default-features = false, features = ["rustls"] }
+
+# The host's resolvers, which Windows keeps per adapter rather than in a file.
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61.2", features = [
+    "Win32_Foundation",
+    "Win32_Networking_WinSock",
+    "Win32_NetworkManagement_IpHelper",
+    # `GetAdaptersAddresses` and the adapter it walks are behind this one too: an adapter's
+    # shape is NDIS's, and windows-sys gates the whole call on it.
+    "Win32_NetworkManagement_Ndis",
+    # `FSCTL_SET_SPARSE`, which keeps an upper disk sparse on NTFS.
+    "Win32_System_IO",
+    "Win32_System_Ioctl",
+    # A volume's root opened sharing deletion.
+    "Win32_Storage_FileSystem",
+    # A machine's process started in a process group of its own.
+    "Win32_System_Threading",
+] }
+
+[dev-dependencies]
+# The guest's end of the network's own tests: a stack of its own, which sends UDP too.
+smoltcp = { version = "0.14", default-features = false, features = ["std", "medium-ethernet", "proto-ipv4", "proto-ipv6", "socket-tcp", "socket-udp"] }
+# The remote stores' tests: directories to read local files from, and a runtime with threads
+# for the mock servers they answer from.
+tempfile = "3"
+tokio = { workspace = true, features = ["rt", "rt-multi-thread", "macros", "net", "io-util", "time"] }
+
+# The tests that boot machines: its own `main`, which becomes the machine when spawned to be one.
+[[test]]
+name = "machine"
+harness = false

@@ -1,0 +1,20 @@
+# A registry on localhost that holds only what a `pipeline` platform job packed of `@brekkylab` --
+# `@brekkylab/virtx` and its own platform's package -- so `npm install @brekkylab/virtx` resolves
+# its optional platform packages the way npmjs would, passing over the ones it is not. Its
+# other dependencies (koffi) come from npmjs.
+storage: ./verdaccio-storage
+auth:
+  htpasswd:
+    file: ./verdaccio-htpasswd
+    max_users: 10
+uplinks:
+  npmjs:
+    url: https://registry.npmjs.org/
+packages:
+  '@brekkylab/*':
+    access: $all
+    publish: $authenticated
+  '**':
+    access: $all
+    proxy: npmjs
+log: { type: stdout, format: pretty, level: warn }
